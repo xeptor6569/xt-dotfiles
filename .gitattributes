@@ -1,0 +1,5 @@
+# Everything here runs on Linux/macOS: keep LF in the working tree even when checked out on Windows,
+# otherwise scripts fail with "bad interpreter: /usr/bin/env bash\r" in WSL, containers and VMs.
+* text=auto eol=lf
+*.png binary
+*.ico binary
