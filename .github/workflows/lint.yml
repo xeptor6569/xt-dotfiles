@@ -7,9 +7,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get install -y shellcheck
       - run: |
-          shellcheck -S warning -s bash install.sh bootstrap.sh uninstall.sh firstboot/*.sh test/*.sh
+          shellcheck -S warning -s bash -x install.sh bootstrap.sh uninstall.sh firstboot/*.sh test/*.sh
           shellcheck -S warning -s bash -e SC2139,SC2142,SC1090,SC1083,SC2034 shell/*.sh bashrc
-          bash -n install.sh bootstrap.sh uninstall.sh firstboot/*.sh shell/*.sh bashrc
+          shellcheck -S warning -s bash -e SC2034 lib/*.sh
+          bash -n install.sh bootstrap.sh uninstall.sh lib/*.sh firstboot/*.sh shell/*.sh bashrc
   install:
     runs-on: ubuntu-latest
     strategy:
@@ -27,3 +28,35 @@ jobs:
         run: zsh -i -c '[[ $(bindkey "^R") == *fzf* ]]'
       - name: bash startup
         run: bash -i -c 'type ll && type gs'
+      - name: uninstall restores the system
+        run: /root/.xt-dotfiles/uninstall.sh --yes && [ ! -L /root/.zshrc ]
+  firstboot:
+    # Containers have no systemd: hostname/timezone/ufw/fail2ban degrade to warnings, everything else must work.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:13', 'ubuntu:24.04']
+    container: ${{ matrix.image }}
+    steps:
+      - run: apt-get update -qq && apt-get install -y -qq git curl ca-certificates >/dev/null
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - name: firstboot with a key (new user)
+        run: |
+          git config --system --add safe.directory '*'
+          git branch -f ci-test HEAD
+          export DOTFILES_REPO="$PWD" DOTFILES_REF=ci-test
+          bash firstboot/linux-firstboot.sh --yes --without docker,ufw,fail2ban,upgrade,rootdots \
+            --key 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqaVq6t0L7gFnqBvM5Zp1Yb4pI6Fm1a5y9bYmQk3Z ci@test' ci
+      - name: verify result
+        run: |
+          getent passwd ci | grep -q zsh
+          test -f /etc/sudoers.d/90-ci
+          grep -q 'PasswordAuthentication no' /etc/ssh/sshd_config.d/10-hardening.conf
+          grep -q ci@test /home/ci/.ssh/authorized_keys
+          su - ci -c "zsh -i -c 'type ll && type gs'"
+      - name: re-run is idempotent (existing user, append mode)
+        run: |
+          export DOTFILES_REPO="$PWD" DOTFILES_REF=ci-test
+          bash firstboot/linux-firstboot.sh --yes --without docker,ufw,fail2ban,upgrade,rootdots ci
